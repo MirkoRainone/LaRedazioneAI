@@ -1,0 +1,74 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background-color: #faf8f5;
+  color: #161616;
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+
+.editorial-rule {
+  border-top: 3px double #161616;
+}
+
+/* Modalità Serale (Dark Mode) */
+html.dark body {
+  background-color: #121316;
+  color: #f5f5f4;
+}
+
+html.dark .bg-paper {
+  background-color: #121316 !important;
+}
+
+html.dark .bg-paper\/95 {
+  background-color: rgba(18, 19, 22, 0.95) !important;
+}
+
+html.dark .bg-paper\/70 {
+  background-color: rgba(26, 28, 32, 0.85) !important;
+}
+
+html.dark .bg-white {
+  background-color: #1a1c20 !important;
+}
+
+html.dark .bg-white\/70 {
+  background-color: rgba(26, 28, 32, 0.85) !important;
+}
+
+html.dark .bg-stone-100 {
+  background-color: #252830 !important;
+}
+
+html.dark .bg-stone-200,
+html.dark .bg-stone-200\/70 {
+  background-color: #2c303a !important;
+}
+
+html.dark .text-ink,
+html.dark .text-stone-900 {
+  color: #f5f5f4 !important;
+}
+
+html.dark .text-stone-800,
+html.dark .text-stone-700 {
+  color: #e7e5e4 !important;
+}
+
+html.dark .text-stone-600,
+html.dark .text-stone-500,
+html.dark .text-muted {
+  color: #a8a29e !important;
+}
+
+html.dark .border-stone-300,
+html.dark .border-stone-200,
+html.dark .border-stone-400 {
+  border-color: #2f333d !important;
+}
+
+html.dark .editorial-rule {
+  border-top: 3px double #e7e5e4;
+}

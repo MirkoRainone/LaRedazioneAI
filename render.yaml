@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: ai-newsroom-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: ENABLE_AUTONOMOUS_SCHEDULER
+        value: "false"
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: https://la-redazione-ai.vercel.app
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"
+      - key: TELEGRAM_POLLING
+        value: "false"
+      - key: TELEGRAM_CHAT_ID
+        value: "@laredazioneai"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ai-newsroom-db
+          property: connectionString
+
+databases:
+  - name: ai-newsroom-db
+    plan: free
