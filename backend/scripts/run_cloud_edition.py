@@ -28,6 +28,7 @@ from app.utils import (  # noqa: E402
 from scripts.fetch_candidates import (  # noqa: E402
     CLUSTERING_STOPWORDS,
     gather_candidates,
+    is_promotional_or_offtopic,
 )
 from scripts.publish_edition import (  # noqa: E402
     format_telegram_digest,
@@ -71,6 +72,8 @@ async def find_corroboration_via_google_rss(
                 outlet = outlet.strip()
 
             if not raw_title or not link:
+                continue
+            if is_promotional_or_offtopic(raw_title, link, summary=desc):
                 continue
             if outlet.lower() in {o.lower() for o in existing_outlets}:
                 continue
@@ -171,6 +174,7 @@ def _normalize_llm_article(
 
     return {
         "category": cluster["category"],
+        "is_promotional": bool(parsed.get("is_promotional", False)),
         "title": str(parsed.get("title") or cluster["topic_title"])[:280],
         "subtitle": str(parsed.get("subtitle") or "Verifica incrociata multi-fonte")[:480],
         "summary": str(parsed.get("summary") or cluster["topic_title"])[:500],
@@ -233,8 +237,11 @@ async def generate_article_with_gemini_or_fallback(
         f"Categoria: {category_label}\n"
         f"Notizia candidata: {cluster['topic_title']}\n\n"
         f"Fonti raccolte:\n{sources_block}\n\n"
+        "REGOLA EDITORIALE: imposta \"is_promotional\": true se si tratta di offerte commerciali, sconti "
+        "Black Friday/Cyber Monday, link affiliati, consigli per gli acquisti o guide alla manutenzione di elettrodomestici.\n"
         "Restituisci ESCLUSIVAMENTE un oggetto JSON valido (senza markdown fence) con questi campi:\n"
         "{\n"
+        '  "is_promotional": false,\n'
         '  "title": "Titolo giornalistico incisivo in italiano",\n'
         '  "subtitle": "Sottotitolo informativo di una riga",\n'
         '  "summary": "Riassunto di 2 frasi (max 350 caratteri)",\n'
@@ -296,20 +303,22 @@ def select_important_clusters(
     candidates_by_category: dict[str, list[dict[str, Any]]],
     max_per_category: int = 4,
 ) -> list[dict[str, Any]]:
-    """Select important clusters per category (multi-source, Tier 1, or top 2 fallback), capped at 20 total."""
+    """Select multi-source or Tier-1 clusters per category (single fallback if none), capped at 20."""
     selected: list[dict[str, Any]] = []
     limit = max(1, max_per_category)
     for cat in CATEGORIES:
         clusters = candidates_by_category.get(cat, [])
         cat_picked: list[dict[str, Any]] = []
-        for idx, cluster in enumerate(clusters):
+        for cluster in clusters:
             sources = cluster.get("sources", [])
             is_multi_source = len(sources) >= 2
             has_tier1 = any(int(s.get("tier", 3)) == 1 for s in sources)
-            if idx < 2 or is_multi_source or has_tier1:
+            if is_multi_source or has_tier1:
                 cat_picked.append(cluster)
             if len(cat_picked) >= limit:
                 break
+        if not cat_picked and clusters:
+            cat_picked.append(clusters[0])
         selected.extend(cat_picked)
     return selected[:20]
 
@@ -356,9 +365,23 @@ async def build_cloud_edition_payload(
             )
 
     async with httpx.AsyncClient(timeout=40.0, follow_redirects=True) as client:
-        articles = await asyncio.gather(
+        raw_articles = await asyncio.gather(
             *[_bounded_generate(client, cluster) for cluster in selected_clusters]
         )
+
+    articles: list[dict[str, Any]] = []
+    for art in raw_articles:
+        is_promo_flag = bool(art.pop("is_promotional", False))
+        if is_promo_flag or is_promotional_or_offtopic(
+            art.get("title", ""),
+            category=art.get("category", ""),
+            summary=art.get("summary", ""),
+        ):
+            continue
+        articles.append(art)
+
+    if not articles:
+        return {"provider_used": "cloud-gemini" if gemini_api_key else "cloud-fallback", "articles": []}
 
     if gemini_api_key:
         provider_label = f"gemini:{gemini_model}"
@@ -366,7 +389,7 @@ async def build_cloud_edition_payload(
         provider_label = f"hf:{hf_model}"
     else:
         provider_label = "cloud:rss-synthesis"
-    payload = {"provider_used": provider_label, "articles": list(articles)}
+    payload = {"provider_used": provider_label, "articles": articles}
     return await resolve_payload_urls(payload)
 
 

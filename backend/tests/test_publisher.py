@@ -42,6 +42,21 @@ def test_source_tier_classification() -> None:
         "tech_ai",
     )
     assert is_promotional_or_offtopic(
+        "Ti serve un gimbal e non un'action cam? Questa offerta Cyber Monday fa al caso tuo",
+        "https://www.tomshw.it/smartphone/offerta-gimbal",
+        "tech_ai",
+    )
+    assert is_promotional_or_offtopic(
+        "Robot aspirapolvere: guida alla manutenzione per una casa sempre smart",
+        "https://www.tomshw.it/altro/robot-aspirapolvere",
+        "tech_ai",
+    )
+    assert is_promotional_or_offtopic(
+        "Cyber Monday: la corsa agli sconti prosegue tra tech e beauty",
+        "https://www.wired.it/article/cyber-monday",
+        "tech_ai",
+    )
+    assert is_promotional_or_offtopic(
         "Serie A: il Como batte la Juventus 3-0",
         "https://www.ansa.it/sito/notizie/sport/calcio/partita.html",
         "attualita",
@@ -240,7 +255,7 @@ def test_select_important_clusters_and_large_digest() -> None:
     }
     picked = select_important_clusters(candidates, max_per_category=4)
     titles = [c["topic_title"] for c in picked]
-    # T4 (single tier-3 after top 2) is skipped, while T5 (tier-1) is included up to 4
+    # T4 (single tier-3) is skipped; E1/A1 act as single fallback for categories without multi/Tier-1
     assert titles == [
         "T1 multi",
         "T2 tier1",
@@ -248,7 +263,6 @@ def test_select_important_clusters_and_large_digest() -> None:
         "T5 tier1 extra",
         "E1 single",
         "A1 single",
-        "A2 single",
     ]
 
     many_articles = [

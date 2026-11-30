@@ -59,14 +59,66 @@ CLUSTERING_STOPWORDS = STOPWORDS | {
 
 PROMO_MARKERS = (
     "prezzi mai visti",
+    "prezzo shock",
+    "prezzo più basso",
+    "prezzo piu basso",
+    "minimo storico",
     "codice sconto",
     "sconto esclusivo",
+    "sconti fino",
+    "corsa agli sconti",
     "offerta lampo",
+    "questa offerta",
+    "in offerta",
     "migliori offerte",
-    "in offerta su amazon",
-    "minimo storico su amazon",
+    "offerte amazon",
+    "offerte tech",
+    "offerte del giorno",
+    "su amazon",
+    "sottocosto",
     "coupon",
+    "black friday",
+    "cyber monday",
+    "prime day",
+    "festa delle offerte",
+    "fa al caso tuo",
+    "da non perdere",
+    "imperdibile",
     "guida all'acquisto",
+    "guida alla manutenzione",
+    "guida alla scelta",
+    "come scegliere",
+    "come pulire",
+    "robot aspirapolvere",
+    "friggitrice ad aria",
+    "ti serve un gimbal",
+    "migliori smartphone sotto",
+    "migliori notebook",
+    "migliori smart tv",
+    "affiliate",
+)
+
+PROMO_URL_MARKERS = (
+    "/offerte",
+    "/sconti",
+    "/shopping",
+    "/deals",
+    "/guida-allacquisto",
+    "/guida-acquisto",
+    "/consigli-per-gli-acquisti",
+    "tag=",
+    "amzn.to",
+)
+
+PROMO_SUMMARY_MARKERS = (
+    "link affiliat",
+    "commissione",
+    "codice sconto",
+    "su amazon",
+    "prezzo scontato",
+    "minimo storico",
+    "offerta cyber monday",
+    "offerta black friday",
 )
 
 SPORT_URL_MARKERS = (
@@ -93,12 +145,27 @@ SPORT_TITLE_MARKERS = (
 )
 
 
-def is_promotional_or_offtopic(title: str, url: str = "", category: str = "") -> bool:
-    """Return True if an item is a commercial deal/affiliate post or sports inside general news."""
+def is_promotional_or_offtopic(
+    title: str,
+    url: str = "",
+    category: str = "",
+    summary: str = "",
+) -> bool:
+    """Return True if an item is a commercial deal/affiliate post, shopping/care guide, or sports."""
     lowered_title = (title or "").lower()
     lowered_url = (url or "").lower()
+    lowered_summary = (summary or "").lower()
 
     if any(marker in lowered_title for marker in PROMO_MARKERS):
+        return True
+    if any(marker in lowered_url for marker in PROMO_URL_MARKERS):
+        return True
+    if any(marker in lowered_summary for marker in PROMO_SUMMARY_MARKERS):
+        return True
+    if ("offerta" in lowered_title or "sconto" in lowered_title or "sconti" in lowered_title) and any(
+        hint in lowered_title
+        for hint in ("amazon", "euro", "€", "%", "cyber", "black friday", "gimbal", "action cam", "tv", "notebook", "smartphone")
+    ):
         return True
     if any(marker in lowered_url for marker in SPORT_URL_MARKERS):
         return True
@@ -303,17 +370,17 @@ async def fetch_feed(
             ).strip()
             if not title or not link:
                 continue
-            if is_promotional_or_offtopic(title, link, category):
-                continue
-            entry_dt = parse_entry_datetime(entry, link)
-            if not is_within_hours(entry_dt, max_age_hours=max_age_hours, now=now):
-                continue
             raw_summary = (
                 (entry.get("summary", "") or entry.get("description", ""))
                 if isinstance(entry, dict)
                 else (getattr(entry, "summary", "") or getattr(entry, "description", ""))
             )
             summary_clean = _strip_html(str(raw_summary))
+            if is_promotional_or_offtopic(title, link, category, summary=summary_clean):
+                continue
+            entry_dt = parse_entry_datetime(entry, link)
+            if not is_within_hours(entry_dt, max_age_hours=max_age_hours, now=now):
+                continue
             items.append(
                 {
                     "outlet_name": outlet_name,
