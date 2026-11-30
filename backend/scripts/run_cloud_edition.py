@@ -292,41 +292,72 @@ async def generate_article_with_gemini_or_fallback(
     return _build_deterministic_article(cluster, sources)
 
 
+def select_important_clusters(
+    candidates_by_category: dict[str, list[dict[str, Any]]],
+    max_per_category: int = 4,
+) -> list[dict[str, Any]]:
+    """Select important clusters per category (multi-source, Tier 1, or top 2 fallback), capped at 20 total."""
+    selected: list[dict[str, Any]] = []
+    limit = max(1, max_per_category)
+    for cat in CATEGORIES:
+        clusters = candidates_by_category.get(cat, [])
+        cat_picked: list[dict[str, Any]] = []
+        for idx, cluster in enumerate(clusters):
+            sources = cluster.get("sources", [])
+            is_multi_source = len(sources) >= 2
+            has_tier1 = any(int(s.get("tier", 3)) == 1 for s in sources)
+            if idx < 2 or is_multi_source or has_tier1:
+                cat_picked.append(cluster)
+            if len(cat_picked) >= limit:
+                break
+        selected.extend(cat_picked)
+    return selected[:20]
+
+
 async def build_cloud_edition_payload(
     api_url: str = "",
-    per_category: int = 1,
+    per_category: int = 4,
     max_age_hours: int = 36,
     gemini_api_key: str = "",
     gemini_model: str = "gemini-3.1-flash-lite",
     hf_api_key: str = "",
     hf_model: str = "Qwen/Qwen2.5-72B-Instruct",
+    existing_articles: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Gather fresh RSS candidates, synthesize articles in parallel, and resolve URLs."""
     discovery = await gather_candidates(
         api_url=api_url,
         max_age_hours=max_age_hours,
-        per_category=max(2, per_category),
+        per_category=max(6, per_category + 2),
+        existing_articles=existing_articles,
     )
-    selected_clusters: list[dict[str, Any]] = []
-    for cat in CATEGORIES:
-        selected_clusters.extend(discovery["candidates"].get(cat, [])[:per_category])
+    selected_clusters = select_important_clusters(
+        discovery["candidates"],
+        max_per_category=per_category,
+    )
 
     if not selected_clusters:
         return {"provider_used": "cloud-gemini" if gemini_api_key else "cloud-fallback", "articles": []}
 
+    semaphore = asyncio.Semaphore(4)
+
+    async def _bounded_generate(
+        client: httpx.AsyncClient,
+        cluster: dict[str, Any],
+    ) -> dict[str, Any]:
+        async with semaphore:
+            return await generate_article_with_gemini_or_fallback(
+                client,
+                cluster,
+                gemini_api_key=gemini_api_key,
+                gemini_model=gemini_model,
+                hf_api_key=hf_api_key,
+                hf_model=hf_model,
+            )
+
     async with httpx.AsyncClient(timeout=40.0, follow_redirects=True) as client:
         articles = await asyncio.gather(
-            *[
-                generate_article_with_gemini_or_fallback(
-                    client,
-                    cluster,
-                    gemini_api_key=gemini_api_key,
-                    gemini_model=gemini_model,
-                    hf_api_key=hf_api_key,
-                    hf_model=hf_model,
-                )
-                for cluster in selected_clusters
-            ]
+            *[_bounded_generate(client, cluster) for cluster in selected_clusters]
         )
 
     if gemini_api_key:
@@ -357,7 +388,7 @@ def main() -> None:
     parser.add_argument("--api-url", default=os.getenv("NEWSROOM_API_URL", "http://127.0.0.1:8000"))
     parser.add_argument("--api-key", default=os.getenv("ADMIN_API_KEY", ""))
     parser.add_argument("--site-url", default=os.getenv("NEXT_PUBLIC_SITE_URL", "http://localhost:3000"))
-    parser.add_argument("--per-category", type=int, default=1)
+    parser.add_argument("--per-category", type=int, default=4)
     parser.add_argument("--max-age-hours", type=int, default=36)
     parser.add_argument("--gemini-api-key", default=os.getenv("GEMINI_API_KEY", ""))
     parser.add_argument("--gemini-model", default=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"))

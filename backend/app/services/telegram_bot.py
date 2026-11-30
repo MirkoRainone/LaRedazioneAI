@@ -177,6 +177,7 @@ async def execute_telegram_edition_task(
     chat_id: int | str,
     settings: Settings,
     session_factory: Callable[[], Session] = SessionLocal,
+    per_category: int | None = None,
 ) -> None:
     """Run RSS discovery + Gemini/fallback synthesis, save to DB, and broadcast to channel."""
     if _edition_lock.locked():
@@ -192,24 +193,41 @@ async def execute_telegram_edition_task(
             from scripts.publish_edition import format_telegram_digest
             from scripts.run_cloud_edition import build_cloud_edition_payload
 
+            db = session_factory()
+            try:
+                rows = (
+                    db.query(Article.slug, Article.title)
+                    .order_by(Article.id.desc())
+                    .limit(100)
+                    .all()
+                )
+                existing_articles = [{"slug": r[0], "title": r[1]} for r in rows]
+                existing_slugs = {r[0] for r in rows}
+            finally:
+                db.close()
+
+            target_per_category = max(
+                1, min(6, per_category if per_category is not None else settings.max_clusters_per_category)
+            )
             payload = await build_cloud_edition_payload(
                 api_url="",
-                per_category=1,
+                per_category=target_per_category,
                 max_age_hours=36,
                 gemini_api_key=settings.gemini_api_key,
                 gemini_model=settings.gemini_model,
                 hf_api_key=settings.hf_api_key,
                 hf_model=settings.hf_model,
+                existing_articles=existing_articles,
             )
 
             # Filter against existing DB articles before saving
             db = session_factory()
             try:
-                existing_slugs = {row[0] for row in db.query(Article.slug).all()}
+                all_existing_slugs = existing_slugs | {row[0] for row in db.query(Article.slug).all()}
                 fresh_articles = [
                     art
                     for art in payload.get("articles", [])
-                    if slugify(art["title"]) not in existing_slugs
+                    if slugify(art["title"]) not in all_existing_slugs
                 ]
                 if not fresh_articles:
                     await send_telegram_message(
@@ -286,7 +304,7 @@ async def handle_telegram_update(
             "🗞 <b>La Redazione AI — Controllo Remoto</b>\n\n"
             f"Il tuo ID Telegram è: <code>{user_id}</code>\n\n"
             "<b>Comandi disponibili:</b>\n"
-            "• /edizione — Cerca notizie fresche dai 32 feed RSS, verifica e pubblica sul sito e sul canale\n"
+            "• /edizione — Pubblica le notizie più importanti dai 32 feed RSS (fino a 4 per categoria, puoi anche scrivere <code>/edizione 5</code>)\n"
             "• /stato — Mostra numero articoli e ultima edizione\n"
             "• /id — Mostra il tuo ID Telegram"
         )
@@ -329,15 +347,26 @@ async def handle_telegram_update(
             )
             return {"handled": True, "command": command, "authorized": False}
 
+        requested_per_cat: int | None = None
+        parts = text.split()
+        if len(parts) > 1 and parts[1].isdigit():
+            requested_per_cat = max(1, min(6, int(parts[1])))
+
         await send_telegram_message(
             cfg.telegram_bot_token,
             chat_id,
-            "⏳ Avvio raccolta dai 32 feed RSS e pubblicazione in corso… Attendi 20–40 secondi.",
+            "⏳ Avvio raccolta dai 32 feed RSS e pubblicazione delle notizie principali… Attendi 30–60 secondi.",
         )
         if run_in_background:
-            asyncio.create_task(execute_telegram_edition_task(chat_id, cfg, session_factory))
+            asyncio.create_task(
+                execute_telegram_edition_task(
+                    chat_id, cfg, session_factory, per_category=requested_per_cat
+                )
+            )
         else:
-            await execute_telegram_edition_task(chat_id, cfg, session_factory)
+            await execute_telegram_edition_task(
+                chat_id, cfg, session_factory, per_category=requested_per_cat
+            )
         return {"handled": True, "command": command, "authorized": True}
 
     await send_telegram_message(

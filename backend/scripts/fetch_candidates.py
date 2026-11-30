@@ -335,7 +335,7 @@ async def fetch_existing_articles(client: httpx.AsyncClient, api_url: str) -> li
     if not api_url:
         return []
     try:
-        resp = await client.get(f"{api_url.rstrip('/')}/api/articles?limit=50", timeout=5.0)
+        resp = await client.get(f"{api_url.rstrip('/')}/api/articles?limit=100", timeout=5.0)
         if resp.status_code == 200:
             data = resp.json()
             return data if isinstance(data, list) else []
@@ -348,10 +348,15 @@ async def gather_candidates(
     api_url: str,
     max_age_hours: int,
     per_category: int,
+    existing_articles: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Collect, filter, deduplicate, and cluster recent news across all categories."""
     async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-        existing_articles = await fetch_existing_articles(client, api_url)
+        known_articles = (
+            existing_articles
+            if existing_articles is not None
+            else await fetch_existing_articles(client, api_url)
+        )
         tasks = [
             fetch_feed(client, category, outlet_name, feed_url, max_age_hours)
             for category, feeds in RSS_SOURCES.items()
@@ -362,7 +367,7 @@ async def gather_candidates(
     by_category: dict[str, list[dict[str, Any]]] = {cat: [] for cat in CATEGORIES}
     for batch in feed_results:
         for item in batch:
-            if not is_already_covered(item["title"], existing_articles):
+            if not is_already_covered(item["title"], known_articles):
                 by_category[item["category"]].append(item)
 
     clustered = {
@@ -372,7 +377,7 @@ async def gather_candidates(
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "max_age_hours": max_age_hours,
-        "existing_checked": len(existing_articles),
+        "existing_checked": len(known_articles),
         "candidates": clustered,
     }
 
@@ -381,7 +386,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Fetch fresh RSS candidates for Antigravity newsroom.")
     parser.add_argument("--api-url", default="http://127.0.0.1:8000", help="Newsroom API base URL for deduplication.")
     parser.add_argument("--max-age-hours", type=int, default=36, help="Maximum candidate age in hours.")
-    parser.add_argument("--per-category", type=int, default=4, help="Clusters per category to output.")
+    parser.add_argument("--per-category", type=int, default=6, help="Clusters per category to output.")
     parser.add_argument("--output", default="", help="Optional path to save JSON output.")
     args = parser.parse_args()
 

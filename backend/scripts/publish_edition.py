@@ -112,7 +112,7 @@ def format_telegram_digest(edition_result: dict[str, Any], site_url: str) -> str
     articles = edition_result.get("articles", [])
     lines = ["<b>🗞 LA REDAZIONE AI — Nuova Edizione Verificata</b>\n"]
 
-    for idx, art in enumerate(articles[:6], start=1):
+    for idx, art in enumerate(articles[:12], start=1):
         title = html.escape(str(art.get("title", "")))
         category = html.escape(str(art.get("category_label", art.get("category", ""))))
         score = art.get("verification_score", 0)
@@ -122,6 +122,9 @@ def format_telegram_digest(edition_result: dict[str, Any], site_url: str) -> str
             f"{idx}. <b>{title}</b>\n"
             f"   <i>{category}</i> • Consenso <b>{score}/100</b> • <a href=\"{link}\">Leggi dossier</a>"
         )
+
+    if len(articles) > 12:
+        lines.append(f"<i>+ altri {len(articles) - 12} approfondimenti pubblicati sul sito</i>")
 
     lines.append(f"\n🌐 <a href=\"{html.escape(base_url)}\">Apri La Redazione AI</a>")
     return "\n\n".join(lines)

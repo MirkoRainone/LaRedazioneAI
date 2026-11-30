@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1"
     schedule_interval_minutes: int = 60
-    max_clusters_per_category: int = 3
+    max_clusters_per_category: int = 4
     max_article_age_days: int = 7
     database_url: str = "sqlite:///./newsroom.db"
 

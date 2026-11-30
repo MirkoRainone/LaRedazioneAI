@@ -22,6 +22,7 @@ from scripts.publish_edition import (
     format_telegram_digest,
     resolve_redirect_url,
 )
+from scripts.run_cloud_edition import select_important_clusters
 
 
 def test_source_tier_classification() -> None:
@@ -218,3 +219,48 @@ def test_stdlib_rss_xml_fallback_and_telegram_commands(monkeypatch) -> None:
     )
     assert res_denied["authorized"] is False
     assert "Non sei autorizzato" in sent_messages[-1][1]
+
+
+def test_select_important_clusters_and_large_digest() -> None:
+    candidates = {
+        "tech_ai": [
+            {"topic_title": "T1 multi", "category": "tech_ai", "sources": [{"tier": 2}, {"tier": 2}]},
+            {"topic_title": "T2 tier1", "category": "tech_ai", "sources": [{"tier": 1}]},
+            {"topic_title": "T3 multi", "category": "tech_ai", "sources": [{"tier": 2}, {"tier": 3}]},
+            {"topic_title": "T4 tier3 single", "category": "tech_ai", "sources": [{"tier": 3}]},
+            {"topic_title": "T5 tier1 extra", "category": "tech_ai", "sources": [{"tier": 1}]},
+        ],
+        "economia": [
+            {"topic_title": "E1 single", "category": "economia", "sources": [{"tier": 3}]},
+        ],
+        "attualita": [
+            {"topic_title": "A1 single", "category": "attualita", "sources": [{"tier": 3}]},
+            {"topic_title": "A2 single", "category": "attualita", "sources": [{"tier": 3}]},
+        ],
+    }
+    picked = select_important_clusters(candidates, max_per_category=4)
+    titles = [c["topic_title"] for c in picked]
+    # T4 (single tier-3 after top 2) is skipped, while T5 (tier-1) is included up to 4
+    assert titles == [
+        "T1 multi",
+        "T2 tier1",
+        "T3 multi",
+        "T5 tier1 extra",
+        "E1 single",
+        "A1 single",
+        "A2 single",
+    ]
+
+    many_articles = [
+        {
+            "title": f"Notizia {i}",
+            "slug": f"notizia-{i}",
+            "category_label": "Tech, AI & Innovazione",
+            "verification_score": 88,
+        }
+        for i in range(1, 15)
+    ]
+    digest = format_telegram_digest({"articles": many_articles}, site_url="https://la-redazione-ai.vercel.app")
+    assert "Notizia 12" in digest
+    assert "Notizia 13" not in digest
+    assert "+ altri 2 approfondimenti pubblicati sul sito" in digest
