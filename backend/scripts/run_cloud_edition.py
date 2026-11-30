@@ -156,13 +156,62 @@ def _build_deterministic_article(
     }
 
 
+def _normalize_llm_article(
+    parsed: dict[str, Any],
+    cluster: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Normalize structured JSON returned by Gemini or Hugging Face into PublishArticleIn format."""
+    level = str(parsed.get("consensus_level", "medio")).lower().strip()
+    if level not in {"alto", "medio", "parziale"}:
+        level = "medio"
+
+    score = int(parsed.get("verification_score", 78))
+    score = max(0, min(100, score))
+
+    return {
+        "category": cluster["category"],
+        "title": str(parsed.get("title") or cluster["topic_title"])[:280],
+        "subtitle": str(parsed.get("subtitle") or "Verifica incrociata multi-fonte")[:480],
+        "summary": str(parsed.get("summary") or cluster["topic_title"])[:500],
+        "content_markdown": str(parsed.get("content_markdown") or ""),
+        "verification_score": score,
+        "consensus_level": level,
+        "verified_facts": [str(x) for x in parsed.get("verified_facts", [])][:5],
+        "single_source_claims": [str(x) for x in parsed.get("single_source_claims", [])][:4],
+        "discrepancies": [str(x) for x in parsed.get("discrepancies", [])][:3],
+        "topic_tag": str(
+            parsed.get("topic_tag")
+            or infer_topic_tag(cluster["category"], cluster["topic_title"])
+        )[:100],
+        "framing_comparison": [str(x) for x in parsed.get("framing_comparison", [])][:4],
+        "key_metrics": [
+            {"value": str(m.get("value", "")), "label": str(m.get("label", ""))}
+            for m in parsed.get("key_metrics", [])
+            if isinstance(m, dict) and m.get("value") and m.get("label")
+        ][:4],
+        "sources": [
+            {
+                "outlet_name": s["outlet_name"],
+                "url": s["url"],
+                "original_title": s["title"],
+                "extracted_snippet": s.get("summary_hint") or s["title"],
+                "accessed_via_browser": False,
+            }
+            for s in sources
+        ],
+    }
+
+
 async def generate_article_with_gemini_or_fallback(
     client: httpx.AsyncClient,
     cluster: dict[str, Any],
     gemini_api_key: str,
-    gemini_model: str = "gemini-2.5-flash",
+    gemini_model: str = "gemini-3.1-flash-lite",
+    hf_api_key: str = "",
+    hf_model: str = "Qwen/Qwen2.5-72B-Instruct",
 ) -> dict[str, Any]:
-    """Synthesize and cross-verify one news cluster via Gemini REST API or deterministic fallback."""
+    """Synthesize and cross-verify one news cluster via Gemini, Hugging Face, or fallback."""
     sources = list(cluster.get("sources", []))
     existing_outlets = {s["outlet_name"] for s in sources}
     if len(existing_outlets) < 2:
@@ -171,7 +220,7 @@ async def generate_article_with_gemini_or_fallback(
         )
         sources.extend(extras)
 
-    if not gemini_api_key:
+    if not gemini_api_key and not hf_api_key:
         return _build_deterministic_article(cluster, sources)
 
     category_label = CATEGORIES.get(cluster["category"], cluster["category"])
@@ -200,59 +249,47 @@ async def generate_article_with_gemini_or_fallback(
         '  "key_metrics": [{"value": "dato", "label": "descrizione breve"}]\n'
         "}"
     )
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent"
-    body = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": 0.2,
-        },
-    }
 
-    try:
-        resp = await client.post(endpoint, params={"key": gemini_api_key}, json=body, timeout=30.0)
-        resp.raise_for_status()
-        raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(raw_text)
-
-        level = str(parsed.get("consensus_level", "medio")).lower().strip()
-        if level not in {"alto", "medio", "parziale"}:
-            level = "medio"
-
-        score = int(parsed.get("verification_score", 78))
-        score = max(0, min(100, score))
-
-        return {
-            "category": cluster["category"],
-            "title": str(parsed.get("title") or cluster["topic_title"])[:280],
-            "subtitle": str(parsed.get("subtitle") or "Verifica incrociata multi-fonte")[:480],
-            "summary": str(parsed.get("summary") or cluster["topic_title"])[:500],
-            "content_markdown": str(parsed.get("content_markdown") or ""),
-            "verification_score": score,
-            "consensus_level": level,
-            "verified_facts": [str(x) for x in parsed.get("verified_facts", [])][:5],
-            "single_source_claims": [str(x) for x in parsed.get("single_source_claims", [])][:4],
-            "discrepancies": [str(x) for x in parsed.get("discrepancies", [])][:3],
-            "topic_tag": str(parsed.get("topic_tag") or infer_topic_tag(cluster["category"], cluster["topic_title"]))[:100],
-            "framing_comparison": [str(x) for x in parsed.get("framing_comparison", [])][:4],
-            "key_metrics": [
-                {"value": str(m.get("value", "")), "label": str(m.get("label", ""))}
-                for m in parsed.get("key_metrics", [])
-                if isinstance(m, dict) and m.get("value") and m.get("label")
-            ][:4],
-            "sources": [
-                {
-                    "outlet_name": s["outlet_name"],
-                    "url": s["url"],
-                    "original_title": s["title"],
-                    "extracted_snippet": s.get("summary_hint") or s["title"],
-                    "accessed_via_browser": False,
-                }
-                for s in sources
-            ],
+    if gemini_api_key:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent"
+        body = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.2,
+            },
         }
-    except Exception:
-        return _build_deterministic_article(cluster, sources)
+        try:
+            resp = await client.post(
+                endpoint, params={"key": gemini_api_key}, json=body, timeout=40.0
+            )
+            resp.raise_for_status()
+            raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return _normalize_llm_article(json.loads(raw_text), cluster, sources)
+        except Exception:
+            pass
+
+    if hf_api_key:
+        try:
+            hf_resp = await client.post(
+                "https://router.huggingface.co/v1/chat/completions",
+                headers={"Authorization": f"Bearer {hf_api_key}"},
+                json={
+                    "model": hf_model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0.2,
+                },
+                timeout=40.0,
+            )
+            hf_resp.raise_for_status()
+            content = hf_resp.json()["choices"][0]["message"]["content"].strip()
+            if content.startswith("```"):
+                content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content)
+            return _normalize_llm_article(json.loads(content), cluster, sources)
+        except Exception:
+            pass
+
+    return _build_deterministic_article(cluster, sources)
 
 
 async def build_cloud_edition_payload(
@@ -260,7 +297,9 @@ async def build_cloud_edition_payload(
     per_category: int = 1,
     max_age_hours: int = 36,
     gemini_api_key: str = "",
-    gemini_model: str = "gemini-2.5-flash",
+    gemini_model: str = "gemini-3.1-flash-lite",
+    hf_api_key: str = "",
+    hf_model: str = "Qwen/Qwen2.5-72B-Instruct",
 ) -> dict[str, Any]:
     """Gather fresh RSS candidates, synthesize articles in parallel, and resolve URLs."""
     discovery = await gather_candidates(
@@ -275,17 +314,27 @@ async def build_cloud_edition_payload(
     if not selected_clusters:
         return {"provider_used": "cloud-gemini" if gemini_api_key else "cloud-fallback", "articles": []}
 
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=40.0, follow_redirects=True) as client:
         articles = await asyncio.gather(
             *[
                 generate_article_with_gemini_or_fallback(
-                    client, cluster, gemini_api_key=gemini_api_key, gemini_model=gemini_model
+                    client,
+                    cluster,
+                    gemini_api_key=gemini_api_key,
+                    gemini_model=gemini_model,
+                    hf_api_key=hf_api_key,
+                    hf_model=hf_model,
                 )
                 for cluster in selected_clusters
             ]
         )
 
-    provider_label = f"gemini:{gemini_model}" if gemini_api_key else "cloud:rss-synthesis"
+    if gemini_api_key:
+        provider_label = f"gemini:{gemini_model}"
+    elif hf_api_key:
+        provider_label = f"hf:{hf_model}"
+    else:
+        provider_label = "cloud:rss-synthesis"
     payload = {"provider_used": provider_label, "articles": list(articles)}
     return await resolve_payload_urls(payload)
 
@@ -311,7 +360,9 @@ def main() -> None:
     parser.add_argument("--per-category", type=int, default=1)
     parser.add_argument("--max-age-hours", type=int, default=36)
     parser.add_argument("--gemini-api-key", default=os.getenv("GEMINI_API_KEY", ""))
-    parser.add_argument("--gemini-model", default=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+    parser.add_argument("--gemini-model", default=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"))
+    parser.add_argument("--hf-api-key", default=os.getenv("HF_API_KEY", ""))
+    parser.add_argument("--hf-model", default=os.getenv("HF_MODEL", "Qwen/Qwen2.5-72B-Instruct"))
     parser.add_argument("--telegram-bot-token", default=os.getenv("TELEGRAM_BOT_TOKEN", ""))
     parser.add_argument("--telegram-chat-id", default=os.getenv("TELEGRAM_CHAT_ID", ""))
     args = parser.parse_args()
@@ -328,6 +379,8 @@ def main() -> None:
             max_age_hours=args.max_age_hours,
             gemini_api_key=args.gemini_api_key,
             gemini_model=args.gemini_model,
+            hf_api_key=args.hf_api_key,
+            hf_model=args.hf_model,
         )
     )
     if not payload.get("articles"):

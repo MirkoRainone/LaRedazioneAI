@@ -198,6 +198,8 @@ async def execute_telegram_edition_task(
                 max_age_hours=36,
                 gemini_api_key=settings.gemini_api_key,
                 gemini_model=settings.gemini_model,
+                hf_api_key=settings.hf_api_key,
+                hf_model=settings.hf_model,
             )
 
             # Filter against existing DB articles before saving
