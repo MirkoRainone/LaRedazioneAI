@@ -646,3 +646,31 @@ async def telegram_webhook(
     update = await request.json()
     await handle_telegram_update(update, settings=settings, run_in_background=True)
     return {"ok": True}
+
+
+@app.api_route("/api/cron/edition", methods=["GET", "POST"])
+async def trigger_cron_edition(
+    per_category: int = Query(default=4, ge=1, le=6),
+    _: str = Depends(require_admin_api_key),
+) -> JSONResponse:
+    """Protected endpoint for external schedulers (e.g. cron-job.org) to trigger a cloud edition."""
+    from app.services.telegram_bot import _edition_lock, execute_telegram_edition_task
+
+    if _edition_lock.locked():
+        return JSONResponse(
+            status_code=200,
+            content={"status": "already_running", "is_running": True},
+        )
+
+    settings = get_settings()
+    asyncio.create_task(
+        execute_telegram_edition_task(
+            chat_id="",
+            settings=settings,
+            per_category=per_category,
+        )
+    )
+    return JSONResponse(
+        status_code=202,
+        content={"status": "started", "is_running": True, "per_category": per_category},
+    )

@@ -2,8 +2,8 @@ name: Autonomous Cloud Newsroom Edition
 
 on:
   schedule:
-    # 08:00, 14:00 e 20:00 ora solare italiana (09:00, 15:00, 21:00 ora legale)
-    - cron: "0 7,13,19 * * *"
+    # 08:17, 14:17 e 20:17 ora solare italiana (minuto :17 per evitare il picco GitHub al :00)
+    - cron: "17 7,13,19 * * *"
   workflow_dispatch:
     inputs:
       articles_per_category:

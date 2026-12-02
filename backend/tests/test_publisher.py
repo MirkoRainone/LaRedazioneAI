@@ -278,3 +278,47 @@ def test_select_important_clusters_and_large_digest() -> None:
     assert "Notizia 12" in digest
     assert "Notizia 13" not in digest
     assert "+ altri 2 approfondimenti pubblicati sul sito" in digest
+
+
+def test_cron_edition_endpoint(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+    import app.services.telegram_bot as tg_mod
+
+    main_module.get_settings.cache_clear()
+    monkeypatch.setenv("ADMIN_API_KEY", "test-cron-secret")
+    main_module.get_settings.cache_clear()
+
+    triggered: list[tuple[int | str, int | None]] = []
+
+    async def fake_execute(chat_id, settings, per_category=None, **_kwargs) -> None:
+        triggered.append((chat_id, per_category))
+
+    monkeypatch.setattr(tg_mod, "execute_telegram_edition_task", fake_execute)
+
+    try:
+        with TestClient(main_module.app) as client:
+            unauth = client.post("/api/cron/edition")
+            assert unauth.status_code == 401
+
+            resp_post = client.post(
+                "/api/cron/edition?per_category=5",
+                headers={"X-API-Key": "test-cron-secret"},
+            )
+            assert resp_post.status_code == 202
+            assert resp_post.json() == {
+                "status": "started",
+                "is_running": True,
+                "per_category": 5,
+            }
+
+            resp_get = client.get(
+                "/api/cron/edition",
+                headers={"X-API-Key": "test-cron-secret"},
+            )
+            assert resp_get.status_code == 202
+            assert resp_get.json()["status"] == "started"
+
+        assert triggered == [("", 5), ("", 4)]
+    finally:
+        main_module.get_settings.cache_clear()
